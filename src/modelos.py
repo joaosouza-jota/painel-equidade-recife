@@ -24,7 +24,7 @@ Uso:
   pip install -r requirements-ml.txt
   python src/modelos.py                   # registra em ./mlflow.db
   mlflow ui --backend-store-uri sqlite:///mlflow.db --host 127.0.0.1 --port 5001
-  (ou com Docker: docker compose up -d  e  MLFLOW_TRACKING_URI=http://127.0.0.1:5001 python src/modelos.py)
+  (ou com Docker, MLflow + MinIO: docker compose up -d --build  e  MLFLOW_TRACKING_URI=http://127.0.0.1:5001 python src/modelos.py)
 Saída: notebooks/resultados/modelos.csv, limiar.csv, alvo.csv, persistencia.csv, coeficientes.csv
        e mlflow_runs.csv (todos os runs da execução, para o rastro ficar também no repositório)
 """

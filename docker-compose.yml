@@ -1,24 +1,66 @@
-# Servidor do MLflow para os experimentos (src/modelos.py). Opcional: sem Docker, o script grava em ./mlflow.db.
+# Infraestrutura dos experimentos de ML: MLflow (registro dos experimentos) + MinIO (artefatos, no padrão S3).
 #
-#   docker compose up -d
-#   MLFLOW_TRACKING_URI=http://127.0.0.1:5001 python src/modelos.py
-#   abrir http://127.0.0.1:5001
+#   docker compose up -d --build                                        # sobe os dois (1ª vez: ~1 min)
+#   MLFLOW_TRACKING_URI=http://127.0.0.1:5001 python src/modelos.py     # roda a comparação de modelos
+#   MLflow: http://127.0.0.1:5001   ·   MinIO: http://127.0.0.1:9001 (usuário e senha abaixo)
+#   docker compose down                                                 # desliga (os dados ficam nos volumes)
 #
+# Como as peças conversam:
+#   src/modelos.py ──HTTP──► MLflow (porta 5001) ──► parâmetros e métricas: SQLite no volume mlflow_dados
+#                                                └─► artefatos (modelos, CSVs): bucket "mlflow" do MinIO
+#   O script não fala com o MinIO direto: o MLflow faz o meio de campo (--serve-artifacts), então o Python
+#   local não precisa do boto3 nem das credenciais do MinIO.
+#
+# As portas abrem só para este computador (127.0.0.1): numa rede compartilhada ninguém acessa.
+# Usuário e senha são de uso local; para trocar, defina MINIO_ROOT_USER e MINIO_ROOT_PASSWORD antes do "up".
 # Porta 5001 porque no macOS a 5000 é do AirPlay.
+#
+# MinIO: a empresa parou de publicar imagens no Docker Hub e no Quay em 2025. Usamos a imagem da Bitnami
+# (bitnamilegacy), que é o MinIO oficial empacotado e congelado na versão de 23/07/2025.
+
+x-credenciais-minio: &credenciais
+  MINIO_ROOT_USER: ${MINIO_ROOT_USER:-painel}
+  MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-painel-equidade-local}
+
 services:
+  minio:
+    image: bitnamilegacy/minio:2025.7.23-debian-12-r5
+    environment:
+      <<: *credenciais
+      MINIO_DEFAULT_BUCKETS: mlflow          # a imagem cria o bucket sozinha ao iniciar
+    ports:
+      - "127.0.0.1:9000:9000"                # API S3
+      - "127.0.0.1:9001:9001"                # console web
+    volumes:
+      - minio_dados:/bitnami/minio/data
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
   mlflow:
-    image: ghcr.io/mlflow/mlflow:v3.18.0
+    build: docker/mlflow
+    image: painel-equidade/mlflow:3.18.0
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-painel}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-painel-equidade-local}
     command: >
       mlflow server
       --host 0.0.0.0 --port 5000
       --backend-store-uri sqlite:////mlflow/mlflow.db
-      --artifacts-destination /mlflow/artifacts
+      --artifacts-destination s3://mlflow
       --serve-artifacts
       --allowed-hosts "*"
     ports:
-      - "5001:5000"
+      - "127.0.0.1:5001:5000"
     volumes:
       - mlflow_dados:/mlflow
 
 volumes:
   mlflow_dados:
+  minio_dados:

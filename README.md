@@ -89,7 +89,7 @@ docs/        contrato de dados e arquitetura
 src/         código do pipeline
 db/          banco PostgreSQL: esquema, carga e consultas
 notebooks/   análise exploratória, experimentos e base proxy (Inferência)
-docker-compose.yml   servidor do MLflow para os experimentos (opcional)
+docker-compose.yml   infraestrutura dos experimentos: MLflow + MinIO (docker/mlflow: imagem do MLflow)
 app/         app Streamlit: Painel + Banco de Dados
 data/        dados gerados (fora do git)
 ```
@@ -185,9 +185,29 @@ Detalhes em [`notebooks/04_modelos.ipynb`](notebooks/04_modelos.ipynb); números
 - **Dados sintéticos:** o gerador cria cada equipe com um nível próprio que muda devagar (média da equipe + 0,6 × desvio anterior). A persistência alta (F1 de 0,73 a 0,84, subindo no tempo) vem em boa parte dessa regra. Os números valem para esta base; o que se leva para os dados reais é o método.
 - **MLflow:** cada execução de `src/modelos.py` fica registrada no experimento `risco-equipe-critica` (um run por modelo, um por combinação do GridSearch, a decisão na tag `decisao`), com cópia versionada em `notebooks/resultados/mlflow_runs.csv`. A pipeline do app não depende do MLflow: ela registra o F1 de cada execução em `execucao_pipeline`.
 
-```bash
-pip install -r requirements-ml.txt
-python src/modelos.py                    # compara, grava notebooks/resultados/ e registra no MLflow (./mlflow.db)
-mlflow ui --backend-store-uri sqlite:///mlflow.db --host 127.0.0.1 --port 5001
-# ou com Docker: docker compose up -d  e  MLFLOW_TRACKING_URI=http://127.0.0.1:5001 python src/modelos.py
+### Infraestrutura dos experimentos (Docker: MLflow + MinIO)
+
+Um comando sobe tudo, igual em qualquer máquina com Docker:
+
+| Serviço | Papel | Endereço |
+|---|---|---|
+| **MLflow** | registra cada experimento: parâmetros, métricas, tags e a decisão | http://127.0.0.1:5001 |
+| **MinIO** | guarda os artefatos (modelos treinados, CSVs de resultado) num bucket S3 `mlflow` | console em http://127.0.0.1:9001 (usuário `painel`, senha `painel-equidade-local`) |
+
 ```
+src/modelos.py ──HTTP──► MLflow ──► parâmetros e métricas (SQLite, volume mlflow_dados)
+                                └─► artefatos (bucket "mlflow" do MinIO, volume minio_dados)
+```
+
+```bash
+pip install -r requirements-ml.txt                                   # uma vez: instala o cliente do MLflow
+docker compose up -d --build                                         # sobe MLflow + MinIO (1ª vez ~1 min)
+MLFLOW_TRACKING_URI=http://127.0.0.1:5001 python src/modelos.py      # ~25 s: compara os modelos e registra tudo
+docker compose down                                                  # desliga; os dados ficam nos volumes
+```
+
+Testado em 02/12/2026: 27 runs registrados, os 4 modelos e os CSVs no MinIO, métricas idênticas às do commit, um modelo recarregado do MinIO com `mlflow.sklearn.load_model`, e tudo preservado depois de desligar e religar.
+
+- **Portas só locais** (`127.0.0.1`): numa rede compartilhada ninguém acessa. A senha do MinIO é de uso local; para trocar, defina `MINIO_ROOT_USER` e `MINIO_ROOT_PASSWORD` antes do `up`.
+- **Imagem do MinIO:** a empresa parou de publicar imagens no Docker Hub e no Quay em 2025. Usamos a `bitnamilegacy/minio`, que é o MinIO oficial empacotado pela Bitnami, congelado na versão de 23/07/2025.
+- **Sem Docker** também funciona: `python src/modelos.py` grava em `./mlflow.db` e os artefatos numa pasta local; `mlflow ui --backend-store-uri sqlite:///mlflow.db --port 5001` mostra os resultados.
