@@ -193,6 +193,10 @@ def tela_distrito():
     ds = st.selectbox("Meu distrito", list(range(1, 9)), format_func=lambda d: f"Distrito Sanitário {d}")
     st.title(f"Distrito Sanitário {ds}")
     r = res_q[res_q["distrito_sanitario"] == ds].sort_values("indice_completude")
+    if r.empty:   # ex.: quadrimestre em andamento em que o distrito ainda não recebeu fichas
+        st.info(f"Nenhuma equipe do Distrito Sanitário {ds} tem fichas em {quad}. "
+                "Escolha outro quadrimestre na barra lateral.")
+        return
     rede = res_q["indice_completude"].median()
 
     c1, c2, c3, c4 = st.columns(4)
@@ -228,7 +232,13 @@ def tela_equipe():
     c1, c2 = st.columns(2)
     ds = c1.selectbox("Distrito", list(range(1, 9)), format_func=lambda d: f"Distrito Sanitário {d}")
     opcoes = res_q[res_q["distrito_sanitario"] == ds].sort_values("indice_completude")
-    ine = c2.selectbox("Minha equipe", opcoes["ine"], format_func=lambda i: opcoes.set_index("ine").loc[i, "nome_equipe"])
+    if opcoes.empty:
+        # Sem equipes no distrito, o seletor abaixo devolveria None e a busca da equipe quebraria (KeyError)
+        st.info(f"Nenhuma equipe do Distrito Sanitário {ds} tem fichas em {quad}. "
+                "Escolha outro quadrimestre na barra lateral.")
+        return
+    nomes = dict(zip(opcoes["ine"], opcoes["nome_equipe"]))
+    ine = c2.selectbox("Minha equipe", list(nomes), format_func=nomes.get)
     e = opcoes.set_index("ine").loc[ine]
     media_ds = opcoes["indice_completude"].median()
 
