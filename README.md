@@ -192,7 +192,7 @@ Um comando sobe tudo, igual em qualquer máquina com Docker:
 | Serviço | Papel | Endereço |
 |---|---|---|
 | **MLflow** | registra cada experimento: parâmetros, métricas, tags e a decisão | http://127.0.0.1:5001 |
-| **MinIO** | guarda os artefatos (modelos treinados, CSVs de resultado) num bucket S3 `mlflow` | console em http://127.0.0.1:9001 (usuário `painel`, senha `painel-equidade-local`) |
+| **MinIO** | guarda os artefatos (modelos treinados, CSVs de resultado) num bucket S3 `mlflow` | painel web em http://127.0.0.1:9001 (usuário `painel`, senha `painel-equidade-local`) |
 
 ```
 src/modelos.py ──HTTP──► MLflow ──► parâmetros e métricas (SQLite, volume mlflow_dados)
@@ -206,8 +206,8 @@ MLFLOW_TRACKING_URI=http://127.0.0.1:5001 python src/modelos.py      # ~25 s: co
 docker compose down                                                  # desliga; os dados ficam nos volumes
 ```
 
-Testado em 02/12/2026: 27 runs registrados, os 4 modelos e os CSVs no MinIO, métricas idênticas às do commit, um modelo recarregado do MinIO com `mlflow.sklearn.load_model`, e tudo preservado depois de desligar e religar.
+Testado em 02/12/2026: 27 runs registrados, os 4 modelos e os CSVs no MinIO, métricas idênticas às do commit, um modelo recarregado do MinIO com `mlflow.sklearn.load_model`, tudo preservado depois de desligar e religar, e uma instalação do zero (bucket criado sozinho, artefato gravado e lido de volta).
 
 - **Portas só locais** (`127.0.0.1`): numa rede compartilhada ninguém acessa. A senha do MinIO é de uso local; para trocar, defina `MINIO_ROOT_USER` e `MINIO_ROOT_PASSWORD` antes do `up`.
-- **Imagem do MinIO:** a empresa parou de publicar imagens no Docker Hub e no Quay em 2025. Usamos a `bitnamilegacy/minio`, que é o MinIO oficial empacotado pela Bitnami, congelado na versão de 23/07/2025.
+- **Imagem do MinIO:** em 2025 a empresa parou de publicar imagens no Docker Hub e no Quay e tirou o painel web das versões gratuitas. Usamos a `pgsty/minio`, mantida pelo projeto open source Pigsty, que segue publicando o MinIO com o painel. O serviço `minio-bucket` roda uma vez a cada `up` e cria o bucket `mlflow` se ele não existir.
 - **Sem Docker** também funciona: `python src/modelos.py` grava em `./mlflow.db` e os artefatos numa pasta local; `mlflow ui --backend-store-uri sqlite:///mlflow.db --port 5001` mostra os resultados.

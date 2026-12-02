@@ -15,8 +15,9 @@
 # Usuário e senha são de uso local; para trocar, defina MINIO_ROOT_USER e MINIO_ROOT_PASSWORD antes do "up".
 # Porta 5001 porque no macOS a 5000 é do AirPlay.
 #
-# MinIO: a empresa parou de publicar imagens no Docker Hub e no Quay em 2025. Usamos a imagem da Bitnami
-# (bitnamilegacy), que é o MinIO oficial empacotado e congelado na versão de 23/07/2025.
+# MinIO: em 2025 a empresa parou de publicar imagens no Docker Hub e no Quay e tirou o painel web das versões
+# gratuitas. Usamos a pgsty/minio, mantida pelo projeto open source Pigsty, que segue publicando o MinIO
+# com o painel web (porta 9001).
 
 x-credenciais-minio: &credenciais
   MINIO_ROOT_USER: ${MINIO_ROOT_USER:-painel}
@@ -24,27 +25,40 @@ x-credenciais-minio: &credenciais
 
 services:
   minio:
-    image: bitnamilegacy/minio:2025.7.23-debian-12-r5
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    command: server /data --console-address ":9001"
     environment:
       <<: *credenciais
-      MINIO_DEFAULT_BUCKETS: mlflow          # a imagem cria o bucket sozinha ao iniciar
     ports:
-      - "127.0.0.1:9000:9000"                # API S3
-      - "127.0.0.1:9001:9001"                # console web
+      - "127.0.0.1:9000:9000"                # API S3 (o MLflow grava aqui)
+      - "127.0.0.1:9001:9001"                # painel web
     volumes:
-      - minio_dados:/bitnami/minio/data
+      - minio_dados:/data
     healthcheck:
       test: ["CMD", "curl", "-fs", "http://localhost:9000/minio/health/live"]
       interval: 5s
       timeout: 5s
       retries: 20
 
+  # Roda uma vez a cada "up": cria o bucket "mlflow" se ainda não existir e termina.
+  minio-bucket:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      <<: *credenciais
+    entrypoint: ["sh", "-c"]
+    command:
+      - mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD" && mc mb --ignore-existing local/mlflow
+    restart: "no"
+
   mlflow:
     build: docker/mlflow
     image: painel-equidade/mlflow:3.18.0
     depends_on:
-      minio:
-        condition: service_healthy
+      minio-bucket:
+        condition: service_completed_successfully
     environment:
       MLFLOW_S3_ENDPOINT_URL: http://minio:9000
       AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-painel}
