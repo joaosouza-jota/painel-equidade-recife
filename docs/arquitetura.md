@@ -24,7 +24,7 @@ flowchart LR
     end
     subgraph E4["4 · Modelo"]
         D1["Divisão temporal + baselines ✅<br/>src/baseline.py"]
-        D2["KNN, árvore, regressão, random forest ✅<br/>validação cruzada temporal ✅<br/>MLflow, Docker ✅ · MinIO 🔜<br/>src/modelos.py"]
+        D2["classificação: KNN, árvore,<br/>regressão logística, random forest ✅<br/>validação cruzada temporal ✅<br/>MLflow, Docker ✅ · MinIO 🔜<br/>src/modelos.py"]
     end
     subgraph E5["5 · Painel ✅ protótipo"]
         F["Streamlit: Coordenação,<br/>Distrito, Equipe<br/>app/app.py"]

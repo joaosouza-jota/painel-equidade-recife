@@ -165,7 +165,6 @@ Roda sozinha depois de cada importação na aba "Importar arquivo"; também pelo
 | `notebooks/02_baseline.ipynb` | Problema supervisionado, divisão temporal treino/teste e baselines |
 | `notebooks/03_base_proxy_distritos.ipynb` | Inferência Estatística: base proxy de orientação sexual e identidade de gênero por distrito, validada com testes |
 | `notebooks/04_modelos.ipynb` | Resultado do modelo: comparação com a persistência e alternativas, limiar, alvo relativo e limites dos dados sintéticos |
-| `docs/handoff_ml.md` | O que foi feito no modelo para o SR2, como reproduzir, decisões e pendências |
 
 ## Resultado atual do modelo (SR2 · 27/11/2026)
 
