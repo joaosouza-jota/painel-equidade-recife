@@ -155,6 +155,53 @@ arquivo (CSV/Excel) ─► validação ─► fichas no banco (data_entrada) ─
 
 Roda sozinha depois de cada importação na aba "Importar arquivo"; também pelo botão da aba "Pipeline" ou por `python src/pipeline.py`. Cada execução fica registrada em `execucao_pipeline` (tempo, F1 do modelo contra a persistência, equipes em risco). O Painel e as Estatísticas leem do banco; sem banco configurado, leem a cópia estática de `app/dados/` (e o risco vira a baseline de persistência).
 
+## Infraestrutura em nuvem
+
+### Provedor e serviços utilizados
+
+O projeto não usa uma conta própria em AWS, GCP ou Azure. Ele roda em serviços gerenciados (PaaS), com plano gratuito, que funcionam sobre a infraestrutura desses provedores. A tabela mostra o que cada serviço faz aqui:
+
+| Camada | Serviço | Provedor / infraestrutura | O que foi configurado |
+|---|---|---|---|
+| **Banco de dados gerenciado** | [Neon](https://neon.tech): PostgreSQL 17 *serverless* | AWS, região São Paulo (`sa-east-1`) | Um projeto com o banco `neondb`: as 9 tabelas do modelo lógico, `respostas_sinteticas`, visões, visões materializadas, funções, procedimentos, triggers e índices de `db/schema.sql` e `db/painel.sql`. Conexão **direta** (sem o *pooler*) com `sslmode=require`. A carga é feita por `db/migrar_para_neon.sh` (`pg_dump` / `pg_restore`), que no fim compara o número de linhas de cada tabela no banco local e no Neon. |
+| **Hospedagem da aplicação (processamento)** | [Streamlit Community Cloud](https://streamlit.io/cloud) | Nuvem gerenciada pela Streamlit (Snowflake) | O app (`app/app.py`) é publicado direto do branch `main` do GitHub, com as dependências de `app/requirements.txt`. A conexão com o banco fica em *Settings → Secrets* (`DATABASE_URL`) e nunca vai para o código. Cada `push` no `main` republica o app sozinho. A pipeline de ML (`src/pipeline.py`) também roda nesse servidor quando uma planilha é importada. |
+| **Repositório e versionamento** | GitHub | Microsoft / GitHub | Código, notebooks com as saídas, dados agregados do painel (`app/dados/`, ~300 KB), documentação e *pull requests* de revisão (correção do quadrimestre em andamento e resultado do modelo). Segredos e dados brutos ficam no `.gitignore`. |
+| **Armazenamento de objetos (artefatos de ML)** | MinIO (API compatível com o S3 da AWS) + MLflow | Contêineres Docker (`docker-compose.yml`) | Bucket `mlflow` com os modelos treinados e os CSVs de resultado. O MLflow guarda parâmetros e métricas. Hoje roda na máquina de quem treina o modelo. Como a interface é a do S3, para levar para a nuvem basta trocar o endereço pelo de um bucket S3 real, sem mudar código. |
+
+```
+GitHub (main) ──deploy automático──► Streamlit Community Cloud (app + pipeline de ML)
+                                              │  DATABASE_URL (Secrets)
+                                              ▼
+                                   Neon · PostgreSQL 17 (AWS São Paulo)
+                                              ▲
+                     db/migrar_para_neon.sh ──┘  (banco local → nuvem, com conferência)
+```
+
+Se o banco não estiver configurado, o app continua funcionando: o Painel lê a cópia estática de `app/dados/` e a página Banco de Dados mostra um aviso.
+
+### Relato de uso na prática
+
+**O que funcionou bem**
+
+- **Publicar pelo GitHub.** No Streamlit Community Cloud, um `push` no `main` já colocava a versão nova no ar. A cliente e o professor sempre viam a última versão no mesmo link, sem ninguém fazer deploy à mão.
+- **Postgres de verdade, sem servidor para manter.** O Neon é PostgreSQL comum, então o mesmo `schema.sql` (com procedimentos, cursor, triggers e visões materializadas) rodou igual no banco local e na nuvem. Desenvolvíamos no banco local e só depois copiávamos para o Neon.
+- **Segredos fora do código.** A conexão vem só de `DATABASE_URL`, que fica em `.streamlit/secrets.toml` na máquina e em *Secrets* no Streamlit Cloud. O mesmo código funciona nos dois lugares e nenhuma senha foi para o repositório.
+- **Região São Paulo.** Com o banco no Brasil, a latência das consultas ficou baixa e o dado sensível (mesmo sintético) ficou no país, o que tem a ver com a LGPD.
+
+**Desafios na integração**
+
+- **Memória no plano gratuito.** A primeira versão do painel carregava as 770 mil fichas e usava cerca de 2 GB de RAM, mais do que o Streamlit Cloud aguenta. Tivemos que mudar a arquitetura: o painel passou a ler só dados agregados por equipe, USF e distrito (`src/preparar_painel.py`), e a memória caiu para cerca de 250 MB. Essa mudança também resolveu a privacidade, porque o painel não toca mais em nenhuma ficha individual.
+- **Levar o banco para a nuvem.** Carregar centenas de milhares de linhas pela internet demora, e a conexão chegou a ficar parada sem dar erro. O script `db/migrar_para_neon.sh` usa `pg_dump` / `pg_restore`, ativa *keepalive* na conexão para perceber quando ela cai e termina comparando o número de linhas de cada tabela nos dois bancos. Também aprendemos a usar a conexão **direta** do Neon, e não a do *pooler*, para fazer a carga e rodar os procedimentos.
+- **Banco que "dorme".** No plano gratuito, o Neon suspende o banco quando ninguém usa. A primeira consulta depois de um tempo parado demora mais. Por isso as consultas do app usam cache (`st.cache_data` com `ttl`), e o Painel volta para a cópia estática se o banco não responder.
+- **Dependências e imagens de terceiros.** O Streamlit Cloud instala exatamente o que está em `app/requirements.txt`, então fixamos as versões para o app publicado não quebrar sozinho. No Docker, a imagem oficial do MinIO deixou de ser publicada em 2025 e perdeu o painel web. Usamos primeiro a `bitnamilegacy/minio`, que só tinha a API, e depois trocamos para a `pgsty/minio`, que traz o painel.
+
+**O que aprendemos**
+
+- Na nuvem, o limite do plano (memória, banco que suspende, tempo de carga) influencia a arquitetura. O painel com dados agregados nasceu de um limite de memória e acabou sendo a melhor decisão do projeto.
+- Separar configuração de código (`DATABASE_URL`) é o que deixa o mesmo projeto rodar no notebook de cada integrante, no banco local e na nuvem.
+- Toda migração precisa de uma conferência automática. Sem a comparação de contagens no fim do script, não teríamos como provar que o banco na nuvem é igual ao local.
+- Usar padrões abertos (PostgreSQL, API S3) evita ficar preso a um fornecedor. Trocar o Neon por RDS/Cloud SQL, ou o MinIO por S3, é mudar um endereço, não reescrever código.
+
 ## Documentação
 
 | Documento | Conteúdo |
